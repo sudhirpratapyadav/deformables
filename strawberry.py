@@ -1,12 +1,13 @@
 """
-Stem and Cube Deformable Scene
+Strawberry - Deformable Attachment Scene
 
 This demonstrates:
-1. A thin cylindrical deformable stem (10cm height, 3mm diameter)
+1. A thin cylindrical deformable stem (20cm height, 3mm diameter)
 2. A rigid cube (10x10x10cm, density 2000 kg/m³)
-3. The stem falls onto the cube
+3. A deformable attachment connecting the stem to the cube (5mm insertion)
 
-Uses the experimental DeformablePrim API for the stem and simple Cube class for rigid body.
+Uses the experimental DeformablePrim API for the stem, Cube class for rigid body,
+and deformableUtils.create_auto_deformable_attachment for the attachment.
 """
 
 from isaacsim import SimulationApp
@@ -43,7 +44,7 @@ from isaacsim.core.api import World
 from isaacsim.core.experimental.materials import VolumeDeformableMaterial
 from isaacsim.core.experimental.prims import DeformablePrim, RigidPrim
 from isaacsim.core.experimental.objects import Cube
-from omni.physx.scripts import physicsUtils
+from omni.physx.scripts import physicsUtils, deformableUtils
 from pxr import UsdGeom, UsdLux, Sdf, Gf, UsdPhysics, PhysxSchema
 
 
@@ -75,14 +76,14 @@ def create_cylinder_mesh(radius=0.5, height=1.0, num_segments=16):
     return points, indices
 
 
-class StemAndCubeScene:
+class Strawberry:
     """
-    Scene with deformable stem falling onto a rigid cube.
+    Scene with deformable stem attached to a rigid cube.
 
     Components:
-    1. Deformable stem (10cm height, 3mm diameter) - uses DeformablePrim
+    1. Deformable stem (20cm height, 3mm diameter) - uses DeformablePrim
     2. Rigid cube (10x10x10cm, density 2000 kg/m³) - uses Cube + RigidPrim
-    3. Stem positioned above cube to fall onto it
+    3. Stem attached to the cube (5mm insertion) via deformable attachment
     """
 
     def __init__(self):
@@ -162,9 +163,9 @@ class StemAndCubeScene:
         - /World/stem_root/collision_mesh (TetMesh - collision detection)
 
         Dimensions:
-        - Height: 10cm (0.1m)
+        - Height: 20cm (0.2m)
         - Diameter: 3mm (0.003m, radius: 0.0015m)
-        - Position: Above the cube (z=0.25m) so it falls onto the cube
+        - Position: Bottom 5mm inside cube (z=0.195m center, bottom at 0.095m)
         """
 
         root_path = "/World/stem_root"
@@ -172,26 +173,27 @@ class StemAndCubeScene:
 
         # Step 1: Create root Xform
         root_xform = UsdGeom.Xform.Define(self.stage, root_path)
-        # Position stem above the cube: cube top is at 0.1m, add some gap + half stem height
-        # Stem height is 0.1m, so center at 0.1 (cube top) + 0.05 (gap) + 0.05 (half stem) = 0.2m
-        physicsUtils.set_or_add_translate_op(root_xform, (0.0, 0.0, 0.25))
+        # Position stem so its bottom is 5mm inside the cube
+        # Cube top is at 0.1m, stem height is 0.2m (half = 0.1m)
+        # Bottom at 0.095m (5mm inside), so center at 0.095 + 0.1 = 0.195m
+        physicsUtils.set_or_add_translate_op(root_xform, (0.0, 0.0, 0.195))
 
         # Step 2: Create visual/cooking mesh as child - THIN CYLINDER for stem
         visual_mesh = UsdGeom.Mesh.Define(self.stage, visual_mesh_path)
         # Create a thin cylindrical stem mesh
-        # Height: 10cm = 0.1m
+        # Height: 20cm = 0.2m
         # Diameter: 3mm = 0.003m, so radius = 0.0015m
         tri_points, tri_indices = create_cylinder_mesh(
             radius=0.0015,  # 1.5mm radius (3mm diameter)
-            height=0.1,     # 10cm height
-            num_segments=24  # More segments for smoother thin cylinder
+            height=0.2,     # 20cm height
+            num_segments=64  # High resolution for smoother thin cylinder
         )
         visual_mesh.GetPointsAttr().Set(tri_points)
         visual_mesh.GetFaceVertexIndicesAttr().Set(tri_indices)
         visual_mesh.GetFaceVertexCountsAttr().Set([3] * (len(tri_indices) // 3))
         physicsUtils.setup_transform_as_scale_orient_translate(visual_mesh)
 
-        print("✓ Created thin stem visual mesh (10cm height, 3mm diameter)")
+        print("✓ Created thin stem visual mesh (20cm height, 3mm diameter)")
 
         # Step 3: Create material using experimental API
         # Stem should be stiffer than soft fruit but still flexible
@@ -262,11 +264,46 @@ class StemAndCubeScene:
         # Step 7: Reset world to trigger physics cooking (AFTER applying offsets)
         self.my_world.reset(soft=False)
 
+        # Step 8: Create attachment between rigid cube and deformable stem
+        # This attaches the stem to the top of the cube
+        attachment_path = root_path + "/attachment_to_cube"
+
+        deformableUtils.create_auto_deformable_attachment(
+            self.stage,
+            target_attachment_path=attachment_path,
+            attachable0_path=root_path,           # Deformable stem (Xform root)
+            attachable1_path="/World/rigid_cube"  # Rigid cube path
+        )
+
+        print(f"\n✓ Created attachment: {attachment_path}")
+        print("  - Attachable 0 (deformable): /World/stem_root")
+        print("  - Attachable 1 (rigid): /World/rigid_cube")
+        print("  - Attachment points computed automatically based on proximity")
+
+        # Step 9: Set attachment parameters
+        # Configure deformableVertexOverlapOffset and collisionFilteringOffset
+        attachment_prim = self.stage.GetPrimAtPath(attachment_path)
+        if attachment_prim.IsValid():
+            # Apply PhysxAutoDeformableAttachmentAPI using string method
+            attachment_prim.ApplyAPI("PhysxAutoDeformableAttachmentAPI")
+
+            # Set deformableVertexOverlapOffset - controls how close vertices need to be to attach
+            # Set to 100mm (0.1m) for wider attachment tolerance
+            attachment_prim.GetAttribute("physxAutoDeformableAttachment:deformableVertexOverlapOffset").Set(0.01)
+
+            # Set collisionFilteringOffset - controls collision filtering between attached objects
+            # Set to 100mm (0.1m) for appropriate collision handling
+            attachment_prim.GetAttribute("physxAutoDeformableAttachment:collisionFilteringOffset").Set(0.01)
+
+            print("\n✓ Configured attachment parameters:")
+            print("  - deformableVertexOverlapOffset: 0.01m (10mm)")
+            print("  - collisionFilteringOffset: 0.01m (10mm)")
+
         print("\n" + "="*60)
         print("STEM - THREE MESH ARCHITECTURE:")
         print("="*60)
         print(f"1. VISUAL MESH: {visual_mesh_path}")
-        print("   - Triangle mesh (thin cylinder: 10cm x 3mm)")
+        print("   - Triangle mesh (thin cylinder: 20cm x 3mm)")
         print("   - What you see rendered")
         print("   - Acts as 'cooking source' for physics meshes")
         print()
@@ -284,7 +321,7 @@ class StemAndCubeScene:
     def play(self):
         """Run simulation loop."""
         print("\nStarting simulation...")
-        print("The stem should fall and bend when hitting the rigid cube")
+        print("The stem is attached to the rigid cube and will deform under gravity")
         print("Press Ctrl+C to exit\n")
 
         step_count = 0
@@ -315,17 +352,18 @@ class StemAndCubeScene:
 
 if __name__ == "__main__":
     print("="*60)
-    print("STEM AND CUBE DEFORMABLE SCENE")
+    print("STRAWBERRY - DEFORMABLE ATTACHMENT SCENE")
     print("="*60)
     print("\nScene components:")
-    print("1. ✓ Deformable stem (10cm height, 3mm diameter)")
+    print("1. ✓ Deformable stem (20cm height, 3mm diameter)")
     print("2. ✓ Rigid cube (10x10x10cm, density 2000 kg/m³)")
-    print("3. ✓ Stem positioned above cube to fall onto it")
+    print("3. ✓ Stem attached to cube (5mm insertion) via deformable attachment")
     print("\nUsing experimental APIs:")
     print("- DeformablePrim for stem (auto-creates sim & collision meshes)")
     print("- Cube + RigidPrim for rigid body")
     print("- VolumeDeformableMaterial with stem-like properties")
+    print("- deformableUtils.create_auto_deformable_attachment for attachment")
     print("="*60)
     print()
 
-    StemAndCubeScene().play()
+    Strawberry().play()

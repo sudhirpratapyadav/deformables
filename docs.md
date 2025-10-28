@@ -7,6 +7,8 @@
 
 /media/cvlab/EXTDRIVE/sudhir/isaacsim_5/exts/isaacsim.core.experimental.prims/isaacsim/core/experimental/prims/impl/deformable_prim.py
 
+isaacsim_5/extscache/omni.physx.demos-107.3.18+107.3.1.cp311.u353/omni/physxdemos/scenes/DeformableAttachmentsDemo.py
+
 ## Overview
 
 Deformable bodies in Isaac Sim/PhysX require **three distinct meshes** working together:
